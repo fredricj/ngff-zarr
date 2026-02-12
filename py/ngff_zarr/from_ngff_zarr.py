@@ -15,6 +15,9 @@ from .rfc9_zip import is_ozx_path, read_ozx_version
 zarr_version = packaging.version.parse(zarr.__version__)
 zarr_version_major = zarr_version.major
 
+# Supported remote URL schemes for storage
+REMOTE_URL_SCHEMES = ("s3://", "gs://", "azure://", "http://", "https://")
+
 
 def from_ngff_zarr(
     store: StoreLike,
@@ -61,7 +64,7 @@ def from_ngff_zarr(
     if isinstance(store, (str, Path)):
         store_str = str(store)
         # Only parse for local file paths (not URLs)
-        if not store_str.startswith(("s3://", "gs://", "azure://", "http://", "https://")):
+        if not store_str.startswith(REMOTE_URL_SCHEMES):
             store, subpath = _parse_hcs_path(store_str)
 
     # RFC-9: Handle .ozx (zipped OME-Zarr) files
@@ -77,7 +80,7 @@ def from_ngff_zarr(
 
     # Handle string URLs with storage options (zarr-python 3+ only)
     if isinstance(store, str) and storage_options is not None:
-        if store.startswith(("s3://", "gs://", "azure://", "http://", "https://")):
+        if store.startswith(REMOTE_URL_SCHEMES):
             if zarr_version_major >= 3 and hasattr(zarr.storage, "FsspecStore"):
                 store = zarr.storage.FsspecStore.from_url(
                     store, storage_options=storage_options
