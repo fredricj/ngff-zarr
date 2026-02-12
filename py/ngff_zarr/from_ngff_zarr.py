@@ -82,7 +82,7 @@ def from_ngff_zarr(
             if packaging.version.parse(version) < packaging.version.parse("0.5")
             else {"zarr_format": 3}
         )
-    
+
     # Open the Zarr store as a group with helpful error messages
     try:
         root = zarr.open_group(store, mode="r", **format_kwargs)
@@ -105,7 +105,7 @@ def from_ngff_zarr(
             "but OME-Zarr requires a group structure with multiscale metadata. "
             "Single Zarr arrays cannot be directly converted to OME-Zarr format."
         ) from e
-    
+
     root_attrs = root.attrs.asdict()
 
     if not version:
