@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) Fideus Labs LLC
 # SPDX-License-Identifier: MIT
 from collections.abc import MutableMapping
-from typing import Hashable, Mapping, Optional, Sequence, Union
+from typing import Hashable, Mapping, Optional, Sequence, Union, List
 
 import dask
 from dask.array.core import Array as DaskArray
@@ -64,6 +64,7 @@ def to_ngff_image(
     translation: Optional[Union[Mapping[Hashable, float]]] = None,
     name: str = "image",
     axes_units: Optional[Mapping[str, Units]] = None,
+    labels: Optional[List[str]] = None,
 ) -> NgffImage:
     """
     Create an image with pixel array and metadata to following the OME-NGFF data model.
@@ -92,6 +93,9 @@ def to_ngff_image(
     :param axes_units: Units to associate with the axes. Should be drawn from UDUNITS-2, enumerated at
         https://ngff.openmicroscopy.org/latest/#axes-md
     :type  axes_units: dict of str, optional
+
+    :param labels: Channel labels
+    :type  labels: list of str, optional
 
     :return: Representation of an image (pixel data + metadata) for a single scale of an NGFF-OME-Zarr multiscale dataset
     :rtype: NgffImage
@@ -136,4 +140,5 @@ def to_ngff_image(
         translation=translation,
         name=name,
         axes_units=axes_units,
+        labels=labels,
     )

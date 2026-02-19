@@ -168,6 +168,7 @@ def test_tiff_file_to_ngff_images_with_ome_metadata():
                 "PhysicalSizeYUnit": "µm",
                 "PhysicalSizeZ": 2.0,
                 "PhysicalSizeZUnit": "µm",
+                "Channel": {"Name": ["DAPI"]},
             },
         )
 
@@ -177,6 +178,7 @@ def test_tiff_file_to_ngff_images_with_ome_metadata():
 
     name, img = images[0]
     assert img.dims == ("z", "y", "x")
+    assert img.labels == ["DAPI"]
 
     # Check scale was extracted from OME metadata
     assert img.scale is not None

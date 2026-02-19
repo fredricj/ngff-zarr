@@ -21,3 +21,4 @@ class NgffImage:
     axes_units: Optional[Mapping[str, Units]] = None
     axes_orientations: Optional[Mapping[str, AnatomicalOrientation]] = None
     computed_callbacks: List[ComputedCallback] = field(default_factory=list)
+    labels: Optional[List[str]] = None

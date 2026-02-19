@@ -584,6 +584,12 @@ def compute_omero_from_ngff_image(
                 f"Not enough labels provided. Got {len(labels)}, need {n_channels}."
             )
         channel_labels = list(labels[:n_channels])
+    elif ngff_image.labels is not None:
+        if len(ngff_image.labels) != n_channels:
+            raise ValueError(
+                f"Not enough labels provided. Got {len(ngff_image.labels)}, need {n_channels}."
+            )
+        channel_labels = ngff_image.labels
     else:
         channel_labels = [""] * n_channels
 

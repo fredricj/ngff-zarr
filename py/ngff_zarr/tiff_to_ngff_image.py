@@ -53,6 +53,14 @@ TIFF_AXIS_TO_NGFF: Dict[str, Optional[str]] = {
     "h": None,  # Phase
 }
 
+# OME namespace - try common versions
+OME_NAMESPACES = [
+    {"ome": "http://www.openmicroscopy.org/Schemas/OME/2008-09"},
+    {"ome": "http://www.openmicroscopy.org/Schemas/OME/2016-06"},
+    {"ome": "http://www.openmicroscopy.org/Schemas/OME/2015-01"},
+    {"ome": "http://www.openmicroscopy.org/Schemas/OME/2013-06"},
+]
+
 # Channel-like dimensions that should be flattened into a single 'c' dimension
 TIFF_CHANNEL_AXES = {"c", "s"}
 
@@ -352,15 +360,8 @@ def _extract_ome_pixel_metadata(
     except ET.ParseError:
         return None, None
 
-    # OME namespace - try common versions
-    namespaces = [
-        {"ome": "http://www.openmicroscopy.org/Schemas/OME/2016-06"},
-        {"ome": "http://www.openmicroscopy.org/Schemas/OME/2015-01"},
-        {"ome": "http://www.openmicroscopy.org/Schemas/OME/2013-06"},
-    ]
-
     pixels = None
-    for ns in namespaces:
+    for ns in OME_NAMESPACES:
         # Find the Image element for the requested series
         images = root.findall(".//ome:Image", ns)
         if series_index < len(images):
@@ -459,6 +460,7 @@ def _build_multiscales_from_pyramid(
     tiff_series: "tifffile.TiffPageSeries",
     ome_scale: Optional[Dict[str, float]],
     ome_units: Optional[Dict[str, str]],
+    ome_labels: Optional[List[str]],
 ) -> "Multiscales":
     """Build a Multiscales object from a pyramidal TIFF's existing pyramid levels.
 
@@ -557,6 +559,7 @@ def _build_multiscales_from_pyramid(
         dims=dims,
         scale=scale,
         axes_units=axes_units,
+        labels=ome_labels,
     )
 
     # Reshape if needed (channel flattening, dropped axes)
@@ -578,6 +581,7 @@ def _build_multiscales_from_pyramid(
         ngff_image_0 = NgffImage(
             data=reshaped_data,
             dims=dims,
+            labels=ome_labels,
             scale=ngff_image_0.scale,
             translation=ngff_image_0.translation,
             name=ngff_image_0.name,
@@ -611,19 +615,15 @@ def _build_multiscales_from_pyramid(
 
         # Convert to dask array first
         level_data = da.from_zarr(arr)
-        
+
         # Apply the same axis mapping and channel reshaping that was applied to level 0
         # Pyramid levels have the same axis structure as the original TIFF,
         # just with downsampled spatial dimensions
-        if (
-            tiff_axes
-            and dims is not None
-            and ngff_shape is not None
-        ):
+        if tiff_axes and dims is not None and ngff_shape is not None:
             # For this pyramid level, calculate what shape it should have after reshaping
             # by substituting the actual spatial dimensions from this level
             level_expected_shape = list(ngff_shape)
-            
+
             # Map TIFF axes to find where spatial dimensions are in the ORIGINAL shape
             tiff_axes_lower = tiff_axes.lower()
             for tiff_idx, tiff_ax in enumerate(tiff_axes_lower):
@@ -632,7 +632,7 @@ def _build_multiscales_from_pyramid(
                     # This is a spatial dimension - use the downsampled size
                     ngff_idx = list(dims).index(ngff_ax)
                     level_expected_shape[ngff_idx] = arr.shape[tiff_idx]
-            
+
             # Only reshape if shapes don't already match
             if level_data.shape != tuple(level_expected_shape):
                 level_data = _reshape_tiff_for_channels(
@@ -644,10 +644,11 @@ def _build_multiscales_from_pyramid(
                     channel_indices,
                     dropped_indices,
                 )
-        
+
         level_image = NgffImage(
             data=level_data,
             dims=ngff_image_0.dims,
+            labels=ome_labels,
             scale=level_scale,
             translation=level_translation,
             name=ngff_image_0.name,
@@ -691,6 +692,87 @@ def _build_multiscales_from_pyramid(
     )
 
     return Multiscales(images, metadata)
+
+
+def _extract_ome_label_metadata(tif, series_index) -> List[str] | None:
+    """
+    Extract label from OME-XML metadata for a specific series.
+
+    Parameters
+    ----------
+    tif : tifffile.TiffFile
+        An open TiffFile instance.
+    series_index : int, optional
+        Index of the series to extract metadata for. Default is 0.
+
+    Returns
+    -------
+    List[str] | None
+        A tuple of (scale_dict, units_dict) where:
+        - scale_dict maps dimension names ('x', 'y', 'z') to physical sizes
+        - units_dict maps dimension names to NGFF-compatible unit strings
+        Returns None if OME metadata is not available or cannot be parsed.
+
+    Examples
+    --------
+    >>> with tifffile.TiffFile("sample.ome.tiff") as tif:
+    ...     ome_labels = _extract_ome_label_metadata(tif, series_index=0)
+    ...     if ome_labels:
+    ...         print(f"Scale: {scale}")  # {'x': 0.5, 'y': 0.5, 'z': 2.0}
+    ...         print(f"Units: {units}")  # {'x': 'micrometer', ...}
+    """
+    if not tif.is_ome or not tif.ome_metadata:
+        return None
+    try:
+        root = ET.fromstring(tif.ome_metadata)
+    except ET.ParseError:
+        return None
+
+    pixels = None
+    channels = None
+    for ns in OME_NAMESPACES:
+        # Find the Image element for the requested series
+        images = root.findall(".//ome:Image", ns)
+        if series_index < len(images):
+            image = images[series_index]
+            pixels = image.find("ome:Pixels", ns)
+            if pixels is not None:
+                channels = pixels.findall("ome:Channel", ns)
+                break
+    # Fallback: try without namespace (for non-standard OME-XML)
+    if channels is None:
+        count = 0
+        for elem in root.iter():
+            if "Pixels" in elem.tag:
+                if count == series_index:
+                    pixels = elem
+                    channels = pixels.findall("Channel")
+                    break
+                count += 1
+
+    if pixels is None:
+        return None
+
+    channel_labels: Dict[str, str] = {}
+
+    # Extract physical sizes for each dimension
+    for channel in channels:
+        if not channel.attrib["ID"].startswith("Channel:" + str(series_index)):
+            continue
+        channel_id = channel.attrib["ID"].replace(
+            "Channel:" + str(series_index) + ":", ""
+        )
+        if channel.get("Name") is not None:
+            channel_labels[channel_id] = channel.attrib["Name"]
+    labels = [channel_labels[i] for i in sorted(channel_labels.keys())]
+    if len(labels) == 0:
+        return None
+    # n_channels = 4
+    # if len(labels) < n_channels:
+    #     raise ValueError(
+    #         f"Not enough channel labels in file. Got {len(labels)}, need {n_channels}."
+    #     )
+    return labels
 
 
 def tiff_file_to_ngff_images(
@@ -812,6 +894,7 @@ def tiff_file_to_ngff_images(
 
             # Extract OME metadata for this series
             ome_scale, ome_units = _extract_ome_pixel_metadata(tif, series_index=idx)
+            ome_labels = _extract_ome_label_metadata(tif, series_index=idx)
 
             # Generate series name early (used for both paths)
             raw_name = tiff_series.name if tiff_series.name else f"series_{idx}"
@@ -821,7 +904,12 @@ def tiff_file_to_ngff_images(
             n_levels = len(tiff_series.levels) if hasattr(tiff_series, "levels") else 1
             if reuse_existing_pyramids and n_levels > 1:
                 multiscales = _build_multiscales_from_pyramid(
-                    tif, idx, tiff_series, ome_scale, ome_units
+                    tif,
+                    idx,
+                    tiff_series,
+                    ome_scale,
+                    ome_units,
+                    ome_labels,
                 )
                 results.append((series_name, multiscales))
                 continue
@@ -867,10 +955,7 @@ def tiff_file_to_ngff_images(
 
             # Convert to NgffImage
             ngff_image = to_ngff_image(
-                root,
-                dims=dims,
-                scale=scale,
-                axes_units=axes_units,
+                root, dims=dims, scale=scale, axes_units=axes_units, labels=ome_labels
             )
 
             # Reshape data if needed (for channel flattening, dropped axes, etc.)
@@ -896,6 +981,7 @@ def tiff_file_to_ngff_images(
                     translation=ngff_image.translation,
                     name=ngff_image.name,
                     axes_units=ngff_image.axes_units,
+                    labels=ngff_image.labels,
                 )
 
             results.append((series_name, ngff_image))
